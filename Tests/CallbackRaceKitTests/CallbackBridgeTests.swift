@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import XCTest
 import CallbackRaceKit
 
@@ -71,5 +72,68 @@ final class CallbackBridgeTests: XCTestCase {
         var cancelledIterator = cancelled.makeAsyncIterator()
         let cancellationSignal = await cancelledIterator.next()
         XCTAssertNotNil(cancellationSignal)
+    }
+
+    func testCancellationResumesBeforeLegacyCancelReturns() {
+        let started = DispatchSemaphore(value: 0)
+        let cancelling = DispatchSemaphore(value: 0)
+        let releaseCancellation = DispatchSemaphore(value: 0)
+        let bridgeFinished = DispatchSemaphore(value: 0)
+        let gotCancellation = LockedFlag()
+
+        let task = Task<Void, Never> {
+            defer { bridgeFinished.signal() }
+            do {
+                let _: String = try await CallbackBridge.run { _ in
+                    started.signal()
+                    return CancellationToken {
+                        cancelling.signal()
+                        releaseCancellation.wait()
+                    }
+                }
+            } catch is CancellationError {
+                gotCancellation.set()
+            } catch {}
+        }
+
+        XCTAssertEqual(started.wait(timeout: .now() + .seconds(3)), .success)
+        DispatchQueue.global().async { task.cancel() }
+        XCTAssertEqual(cancelling.wait(timeout: .now() + .seconds(3)), .success)
+
+        let finishedPromptly = bridgeFinished.wait(timeout: .now() + .seconds(3)) == .success
+        releaseCancellation.signal()
+        if !finishedPromptly {
+            XCTAssertEqual(bridgeFinished.wait(timeout: .now() + .seconds(3)), .success)
+        }
+        XCTAssertTrue(finishedPromptly, "Cancellation waited for the legacy token")
+        XCTAssertTrue(gotCancellation.value)
+    }
+
+    func testCancellationDuringRegistrationCancelsReturnedToken() {
+        let started = DispatchSemaphore(value: 0)
+        let finishRegistration = DispatchSemaphore(value: 0)
+        let tokenCancelled = DispatchSemaphore(value: 0)
+        let bridgeFinished = DispatchSemaphore(value: 0)
+        let gotCancellation = LockedFlag()
+
+        let task = Task<Void, Never> {
+            defer { bridgeFinished.signal() }
+            do {
+                let _: String = try await CallbackBridge.run { _ in
+                    started.signal()
+                    finishRegistration.wait()
+                    return CancellationToken { tokenCancelled.signal() }
+                }
+            } catch is CancellationError {
+                gotCancellation.set()
+            } catch {}
+        }
+
+        XCTAssertEqual(started.wait(timeout: .now() + .seconds(3)), .success)
+        task.cancel()
+        finishRegistration.signal()
+        XCTAssertEqual(tokenCancelled.wait(timeout: .now() + .seconds(3)), .success)
+        XCTAssertEqual(bridgeFinished.wait(timeout: .now() + .seconds(3)), .success)
+        XCTAssertTrue(gotCancellation.value)
     }
 }

@@ -22,6 +22,8 @@ let image = try await CallbackBridge.run { finish in
 
 If the callback API cannot be cancelled, return nil. The async caller still receives CancellationError, and any later callback is safely ignored.
 
+When a token exists, its `cancel()` method is forwarded on a separate queue. A slow legacy cancellation method therefore does not delay the async result; it may finish after the caller receives `CancellationError`.
+
 ## What it handles
 
 - Completion before the registration function returns.

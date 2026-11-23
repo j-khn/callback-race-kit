@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 public struct CancellationToken: Sendable {
     private let cancelBody: @Sendable () -> Void
@@ -18,7 +19,8 @@ public enum CallbackBridge {
     /// The first completion or task cancellation wins. Late and duplicate
     /// callbacks are ignored. Cancellation is forwarded when the legacy API
     /// supplies a token; the legacy operation may still finish if it is not
-    /// cooperatively cancellable.
+    /// cooperatively cancellable. The bridge does not wait for a legacy
+    /// token's cancellation method before returning CancellationError.
     public static func run<Value: Sendable>(
         start: @escaping @Sendable (
             @escaping @Sendable (Result<Value, any Error>) -> Void
@@ -80,7 +82,7 @@ private final class BridgeState<Value: Sendable>: @unchecked Sendable {
         }
         lock.unlock()
         if cancelImmediately {
-            token.cancel()
+            Self.forwardCancellation(token)
         }
     }
 
@@ -119,7 +121,15 @@ private final class BridgeState<Value: Sendable>: @unchecked Sendable {
         self.token = nil
         lock.unlock()
 
-        token?.cancel()
+        if let token {
+            Self.forwardCancellation(token)
+        }
         continuation?.resume(throwing: CancellationError())
+    }
+
+    private static func forwardCancellation(_ token: CancellationToken) {
+        DispatchQueue.global().async {
+            token.cancel()
+        }
     }
 }

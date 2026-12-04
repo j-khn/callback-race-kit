@@ -3,6 +3,10 @@ import Dispatch
 import XCTest
 import CallbackRaceKit
 
+private enum RegistrationFailure: Error {
+    case failed
+}
+
 private final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var stored = false
@@ -28,6 +32,17 @@ final class CallbackBridgeTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(value, "first")
+    }
+
+    func testSynchronousRegistrationFailureIsPropagated() async {
+        do {
+            let _: String = try await CallbackBridge.run { _ in
+                throw RegistrationFailure.failed
+            }
+            XCTFail("Expected the registration error to be thrown")
+        } catch {
+            XCTAssertTrue(error is RegistrationFailure)
+        }
     }
 
     func testAlreadyCancelledTaskSkipsRegistration() async {

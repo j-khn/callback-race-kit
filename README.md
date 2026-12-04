@@ -5,6 +5,7 @@
 A small Swift package for the awkward moment when a callback API meets task cancellation.
 
 Legacy callbacks can fire synchronously, fire twice, arrive after cancellation, or race with the cancellation token being returned. Callback Race Kit gives one async call a single winner: the first result or cancellation resumes the awaiting task, and later completions are ignored.
+If starting the legacy operation throws synchronously, the error is passed back to the async caller.
 
 ## ✨ Example
 
@@ -27,6 +28,7 @@ When a token exists, its `cancel()` method is forwarded on a separate queue. A s
 ## What it handles
 
 - Completion before the registration function returns.
+- Errors thrown while registering the callback operation.
 - Cancellation before registration is skipped; cancellation racing after registration begins is forwarded as soon as its token is returned.
 - Cancellation after a cancellation token is attached.
 - Duplicate and late callback delivery.

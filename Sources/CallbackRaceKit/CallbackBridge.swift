@@ -24,7 +24,7 @@ public enum CallbackBridge {
     public static func run<Value: Sendable>(
         start: @escaping @Sendable (
             @escaping @Sendable (Result<Value, any Error>) -> Void
-        ) -> CancellationToken?
+        ) throws -> CancellationToken?
     ) async throws -> Value {
         let state = BridgeState<Value>()
 
@@ -34,10 +34,14 @@ public enum CallbackBridge {
                     return
                 }
 
-                let token = start { result in
-                    state.complete(result)
+                do {
+                    let token = try start { result in
+                        state.complete(result)
+                    }
+                    state.attach(token)
+                } catch {
+                    state.complete(.failure(error))
                 }
-                state.attach(token)
             }
         } onCancel: {
             state.cancel()

@@ -24,6 +24,24 @@ private final class LockedFlag: @unchecked Sendable {
     }
 }
 
+private final class CallbackHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callback: (@Sendable (Result<String, any Error>) -> Void)?
+
+    func store(_ callback: @escaping @Sendable (Result<String, any Error>) -> Void) {
+        lock.lock()
+        self.callback = callback
+        lock.unlock()
+    }
+
+    func deliver(_ result: Result<String, any Error>) {
+        lock.lock()
+        let callback = self.callback
+        lock.unlock()
+        callback?(result)
+    }
+}
+
 final class CallbackBridgeTests: XCTestCase {
     func testSynchronousCompletionAndDuplicateCallbackUseFirstResult() async throws {
         let value = try await CallbackBridge.run { finish in
@@ -150,5 +168,32 @@ final class CallbackBridgeTests: XCTestCase {
         XCTAssertEqual(tokenCancelled.wait(timeout: .now() + .seconds(3)), .success)
         XCTAssertEqual(bridgeFinished.wait(timeout: .now() + .seconds(3)), .success)
         XCTAssertTrue(gotCancellation.value)
+    }
+
+    func testLateCallbackAfterCancellationIsIgnored() async {
+        let holder = CallbackHolder()
+        let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+        let task = Task<String, any Error> {
+            try await CallbackBridge.run { finish in
+                holder.store(finish)
+                startedContinuation.yield(())
+                return nil
+            }
+        }
+
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+        task.cancel()
+
+        let result = await task.result
+        // Late and duplicate deliveries must not resume the continuation again
+        // or replace the CancellationError the awaiting caller already received.
+        holder.deliver(.success("late"))
+        holder.deliver(.failure(RegistrationFailure.failed))
+
+        guard case .failure(let error) = result else {
+            return XCTFail("Expected cancellation")
+        }
+        XCTAssertTrue(error is CancellationError)
     }
 }

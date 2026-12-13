@@ -170,6 +170,34 @@ final class CallbackBridgeTests: XCTestCase {
         XCTAssertTrue(gotCancellation.value)
     }
 
+    func testRegistrationErrorAfterCancellationStillReportsCancellation() {
+        let started = DispatchSemaphore(value: 0)
+        let finishRegistration = DispatchSemaphore(value: 0)
+        let bridgeFinished = DispatchSemaphore(value: 0)
+        let gotCancellation = LockedFlag()
+
+        let task = Task<Void, Never> {
+            defer { bridgeFinished.signal() }
+            do {
+                let _: String = try await CallbackBridge.run { _ in
+                    started.signal()
+                    finishRegistration.wait()
+                    throw RegistrationFailure.failed
+                }
+            } catch is CancellationError {
+                gotCancellation.set()
+            } catch {}
+        }
+
+        XCTAssertEqual(started.wait(timeout: .now() + .seconds(3)), .success)
+        task.cancel()
+        finishRegistration.signal()
+        XCTAssertEqual(bridgeFinished.wait(timeout: .now() + .seconds(3)), .success)
+        // The registration error arrives after cancellation already resolved the
+        // bridge, so it must be ignored rather than replace CancellationError.
+        XCTAssertTrue(gotCancellation.value)
+    }
+
     func testLateCallbackAfterCancellationIsIgnored() async {
         let holder = CallbackHolder()
         let (started, startedContinuation) = AsyncStream<Void>.makeStream()
